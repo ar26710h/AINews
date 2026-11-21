@@ -14,33 +14,49 @@
 | 大模型 | 阿里云百炼 · 通义千问（OpenAI 兼容接口） |
 | 部署 | Nginx + Uvicorn |
 
-## 目录结构（规划）
+## 目录结构
 
 ```
-app/           后端应用
-  api/         路由
-  service/     业务逻辑
-  model/       ORM 模型
-  pipeline/    解析与抽取流水线
-  worker/      异步任务
-web/           前端工程
-docs/          文档
+AINews/
+├─ app/            后端应用（api / service / model / pipeline / worker）
+├─ web/            前端工程（Vue 3 + Vite）
+├─ env/            本地运行环境（Python/Node/MySQL/Redis/Nginx/MinerU，不入库）
+├─ data/           运行数据（samples 样例、parse-out 解析产物、uploads/exports，不入库）
+├─ docs/           文档
+├─ tools/install/  环境安装脚本（可复现）
+├─ .env.example    配置模板（.env 不入库）
+└─ README.md
 ```
 
 ## 本地开发
 
-运行环境（Python/Node/MySQL/Redis/Nginx/MinerU）安装在仓库外的 `D:\DSHworkspace\env`，不入库。
+运行环境就在仓库内的 `env\`，已被 `.gitignore` 排除、不会提交。所有脚本都用**自身所在位置**定位路径，整个项目目录搬移或改名后无需修改任何脚本。
 
 ```powershell
-# 启动 MySQL / Redis / Nginx
-powershell -NoProfile -ExecutionPolicy Bypass -File D:\DSHworkspace\env\start-all.ps1
-# 激活环境变量
-. D:\DSHworkspace\env\env.ps1
+# 1) 启动 MySQL / Redis / Nginx（在自己的终端里跑，进程才会常驻）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\env\start-all.ps1
+
+# 2) 另开一个窗口，激活环境（python / node / mysql / redis / nginx 进 PATH）
+. .\env\env.ps1
+
+# 3) 随时自检
+powershell -NoProfile -ExecutionPolicy Bypass -File .\env\check-env.ps1
+
+# 4) 收工
+powershell -NoProfile -ExecutionPolicy Bypass -File .\env\stop-all.ps1
 ```
 
-配置：复制 `.env.example` 为 `.env` 并填写 `DASHSCOPE_API_KEY`。
+配置：复制 `.env.example` 为 `.env` 并填写 `DASHSCOPE_API_KEY`（本地已配置，`.env` 不入库）。
+
+MinerU 调用（后端按此封装 subprocess，注意继承 `env.ps1` 里的环境变量）：
+
+```powershell
+env\python-mineru\Scripts\mineru.exe -p 输入.pdf -o 输出目录 -b pipeline -d cuda -l ch --source modelscope
+```
 
 ## 说明
 
 - `.env`、`env/`、`data/` 均已在 `.gitignore` 中排除，请勿提交密钥与运行数据。
+- 服务进程跟随启动它的终端窗口存活；收工请执行 `stop-all.ps1`。
+- 环境明细（版本、端口、账号、踩坑）见 [`docs/环境安装清单_2026-11-17.md`](docs/环境安装清单_2026-11-17.md)。
 - 课程设计进度：第 11 周完成环境搭建与方案论证，第 13 周起进入编码。

@@ -8,7 +8,7 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
-# 环境与密钥（运行环境在仓库外，密钥只存本地）
+# 环境与密钥（运行环境在仓库内 env/，但不入库；密钥只存本地）
 .env
 .env.*
 !.env.example
