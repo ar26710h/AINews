@@ -25,15 +25,29 @@ Vue 3 + Vite + Element Plus + ECharts ｜ FastAPI + SQLAlchemy + PyMySQL ｜ MyS
 ## 常用命令
 
 ```powershell
+# 每个新开的 PowerShell 窗口都要先放开本窗口的执行策略，否则 .ps1 会被拒绝
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
 .\env\start-all.ps1                      # 起 MySQL / Redis / Nginx
 . .\env\env.ps1                          # 激活环境（后端、MinerU 必须先执行）
 .\env\check-env.ps1                      # 自检
 .\env\stop-all.ps1                       # 收工
 
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --reload-dir app --port 8000
 cd web; npm run dev
 pytest -q
 ```
+
+> `--reload-dir app` 必须带上：默认只监听整个项目根，会去扫 `env/`（12 GB）和 `data/`，
+> 启动慢，而且 MinerU 往 `data/parse-out/` 写结果时会触发后端无故重启。
+
+**执行策略说明**：本机默认是 `Restricted`，直接 `.\env\env.ps1` 会报“禁止运行脚本”。
+两种解法，任选其一：
+
+- 当前窗口放开：`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`（只影响本窗口，关掉即恢复）；
+- 用子进程跑：`powershell -NoProfile -ExecutionPolicy Bypass -File .\env\xxx.ps1`。
+
+不要修改机器级或 CurrentUser 级策略，除非用户明确要求。
 
 ## 硬性规则
 
