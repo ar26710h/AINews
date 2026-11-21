@@ -1,0 +1,22 @@
+import axios from 'axios'
+
+// 开发环境走 vite 代理，生产环境由 Nginx 反向代理到后端
+const http = axios.create({ baseURL: '/api', timeout: 60000 })
+
+function unwrap(promise) {
+  return promise.then((resp) => resp.data.data)
+}
+
+export const listDocuments = () => unwrap(http.get('/documents'))
+
+export const uploadDocument = (file) => {
+  const form = new FormData()
+  form.append('file', file)
+  return unwrap(http.post('/documents', form))
+}
+
+export const startParse = (id) => unwrap(http.post(`/documents/${id}/parse`))
+
+export const startExtract = (id) => unwrap(http.post(`/documents/${id}/extract`))
+
+export const listEvents = (id) => unwrap(http.get(`/documents/${id}/events`))

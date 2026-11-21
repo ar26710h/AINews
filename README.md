@@ -47,7 +47,12 @@ uvicorn app.main:app --reload --reload-dir app --port 8000
 . .\env\env.ps1
 python -m app.worker.run
 
-# 5) 随时自检
+# 5) 前端（第 7 步起）
+cd web
+npm install          # 首次
+npm run dev          # http://127.0.0.1:5173
+
+# 6) 随时自检
 powershell -NoProfile -ExecutionPolicy Bypass -File .\env\check-env.ps1
 
 # 6) 收工
