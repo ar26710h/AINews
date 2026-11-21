@@ -20,3 +20,8 @@ export const startParse = (id) => unwrap(http.post(`/documents/${id}/parse`))
 export const startExtract = (id) => unwrap(http.post(`/documents/${id}/extract`))
 
 export const listEvents = (id) => unwrap(http.get(`/documents/${id}/events`))
+
+export const getTimeline = () => unwrap(http.get('/timeline'))
+
+// 报告是文件下载，交给浏览器处理 Content-Disposition
+export const reportUrl = '/api/timeline/report'

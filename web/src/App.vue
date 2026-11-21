@@ -8,7 +8,9 @@ import {
   startExtract,
   listEvents,
 } from './api'
+import TimelinePanel from './components/TimelinePanel.vue'
 
+const activeTab = ref('docs')
 const docs = ref([])
 const uploading = ref(false)
 const events = ref([])
@@ -111,68 +113,76 @@ onUnmounted(() => {
 <template>
   <div class="page-header">
     <h1>新闻事件智能解析</h1>
-    <span class="sub">上传 PDF → 解析 → 抽取事件</span>
+    <span class="sub">上传 PDF → 解析 → 抽取事件 → 时间线</span>
   </div>
 
-  <div class="card">
-    <h2>上传文档</h2>
-    <el-upload
-      :show-file-list="false"
-      :http-request="handleUpload"
-      accept=".pdf"
-      :disabled="uploading"
-    >
-      <el-button type="primary" :loading="uploading">选择 PDF 上传</el-button>
-    </el-upload>
-    <p class="muted">仅支持 PDF，单文件不超过 50 MB。上传后点「解析」再点「抽取」。</p>
-  </div>
+  <el-tabs v-model="activeTab">
+    <el-tab-pane label="文档" name="docs">
+      <div class="card">
+        <h2>上传文档</h2>
+        <el-upload
+          :show-file-list="false"
+          :http-request="handleUpload"
+          accept=".pdf"
+          :disabled="uploading"
+        >
+          <el-button type="primary" :loading="uploading">选择 PDF 上传</el-button>
+        </el-upload>
+        <p class="muted">仅支持 PDF，单文件不超过 50 MB。上传后点「解析」再点「抽取」。</p>
+      </div>
 
-  <div class="card">
-    <div class="toolbar">
-      <h2>文档列表</h2>
-      <span class="muted">{{ anyBusy ? '有任务进行中，列表每 3 秒自动刷新' : '每 3 秒自动刷新' }}</span>
-    </div>
+      <div class="card">
+        <div class="toolbar">
+          <h2>文档列表</h2>
+          <span class="muted">每 3 秒自动刷新</span>
+        </div>
 
-    <el-table :data="docs" style="width: 100%" empty-text="还没有文档，先上传一个 PDF">
-      <el-table-column prop="id" label="ID" width="70" />
-      <el-table-column prop="filename" label="文件名" min-width="180" show-overflow-tooltip />
-      <el-table-column label="状态" width="110">
-        <template #default="{ row }">
-          <el-tag :type="statusOf(row).type" size="small">{{ statusOf(row).text }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="产物" width="90">
-        <template #default="{ row }">
-          <span class="muted">{{ row.markdown_path ? '已生成' : '—' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="created_at" label="创建时间" width="170" />
-      <el-table-column label="操作" width="260">
-        <template #default="{ row }">
-          <el-button size="small" :disabled="!canParse(row)" @click="handleParse(row)">
-            解析
-          </el-button>
-          <el-button size="small" :disabled="!canExtract(row)" @click="handleExtract(row)">
-            抽取
-          </el-button>
-          <el-button size="small" type="primary" plain @click="showEvents(row)">
-            事件
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+        <el-table :data="docs" style="width: 100%" empty-text="还没有文档，先上传一个 PDF">
+          <el-table-column prop="id" label="ID" width="70" />
+          <el-table-column prop="filename" label="文件名" min-width="180" show-overflow-tooltip />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="statusOf(row).type" size="small">{{ statusOf(row).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="产物" width="90">
+            <template #default="{ row }">
+              <span class="muted">{{ row.markdown_path ? '已生成' : '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="created_at" label="创建时间" width="170" />
+          <el-table-column label="操作" width="260">
+            <template #default="{ row }">
+              <el-button size="small" :disabled="!canParse(row)" @click="handleParse(row)">
+                解析
+              </el-button>
+              <el-button size="small" :disabled="!canExtract(row)" @click="handleExtract(row)">
+                抽取
+              </el-button>
+              <el-button size="small" type="primary" plain @click="showEvents(row)">
+                事件
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
 
-    <el-alert
-      v-for="doc in docs.filter((d) => d.status === 'failed')"
-      :key="doc.id"
-      :title="`文档 ${doc.id} 处理失败`"
-      :description="doc.error_message || '未知错误'"
-      type="error"
-      show-icon
-      :closable="false"
-      style="margin-top: 12px"
-    />
-  </div>
+        <el-alert
+          v-for="doc in docs.filter((d) => d.status === 'failed')"
+          :key="doc.id"
+          :title="`文档 ${doc.id} 处理失败`"
+          :description="doc.error_message || '未知错误'"
+          type="error"
+          show-icon
+          :closable="false"
+          style="margin-top: 12px"
+        />
+      </div>
+    </el-tab-pane>
+
+    <el-tab-pane label="时间线" name="timeline">
+      <TimelinePanel />
+    </el-tab-pane>
+  </el-tabs>
 
   <el-drawer v-model="drawerVisible" size="60%" :title="`文档 ${currentDoc?.id ?? ''} 的事件`">
     <el-table
