@@ -35,6 +35,13 @@ class Settings:
         self.export_dir: Path = _path_from_env("EXPORT_DIR", PROJECT_ROOT / "data" / "exports")
         self.parse_out_dir: Path = PROJECT_ROOT / "data" / "parse-out"
 
+        # MinerU：MINERU_PYTHON 指向 MinerU 独立 venv 里的 python，
+        # 它旁边就是 mineru 命令行入口（见 app/pipeline/mineru.py）
+        self.mineru_python: str = os.getenv("MINERU_PYTHON", "")
+        self.mineru_device: str = os.getenv("MINERU_DEVICE", "cuda")
+        self.mineru_model_source: str = os.getenv("MINERU_MODEL_SOURCE", "modelscope")
+        self.mineru_language: str = os.getenv("MINERU_LANGUAGE", "ch")
+
     def ensure_dirs(self) -> None:
         """确保运行期目录存在（上传、导出、解析产物）。"""
         for directory in (self.upload_dir, self.export_dir, self.parse_out_dir):
