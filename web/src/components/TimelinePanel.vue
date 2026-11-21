@@ -8,6 +8,7 @@ const events = ref([])
 const stats = ref(null)
 const chartRef = ref(null)
 let chart = null
+let observer = null
 
 // 类别 → 颜色，和表格里的标签保持一致的观感
 const CATEGORY_COLOR = {
@@ -36,30 +37,43 @@ async function load() {
   }
 }
 
-function renderChart() {
-  if (!chartRef.value) return
+/**
+ * 图表容器所在的页签默认是 display:none，宽度为 0。
+ * 在这里用 ResizeObserver 监听尺寸，等页签可见时自动 resize，
+ * 否则 echarts 会按 0 宽度初始化，图被压成一条缝。
+ */
+function ensureChart() {
+  if (!chartRef.value) return null
   if (!chart) {
     chart = echarts.init(chartRef.value)
-    window.addEventListener('resize', handleResize)
+    observer = new ResizeObserver(() => chart && chart.resize())
+    observer.observe(chartRef.value)
   }
+  return chart
+}
+
+function renderChart() {
+  const instance = ensureChart()
+  if (!instance) return
 
   const points = events.value
     .filter((e) => e.event_time)
     .map((e) => ({
       name: e.title,
-      value: [e.event_time, e.importance],
+      value: [e.event_time, IMPORTANCE_LABEL[e.importance] || '其它'],
       category: e.category,
       confidence: e.confidence,
       evidence: e.evidence,
       filename: e.filename,
       itemStyle: { color: CATEGORY_COLOR[e.category] || CATEGORY_COLOR['其它'] },
-      symbolSize: 10 + (e.confidence || 0) * 16,
+      symbolSize: 12 + (e.confidence || 0) * 16,
     }))
 
-  chart.setOption(
+  instance.setOption(
     {
       tooltip: {
         trigger: 'item',
+        confine: true, // 贴着左边缘时不把提示框挤出容器
         formatter: (p) => {
           const d = p.data
           return [
@@ -72,30 +86,39 @@ function renderChart() {
           ].join('<br/>')
         },
       },
-      grid: { left: 60, right: 30, top: 30, bottom: 60 },
-      xAxis: { type: 'time', name: '事件时间', axisLabel: { formatter: '{MM}-{dd}' } },
+      grid: { left: 90, right: 40, top: 40, bottom: 70 },
+      xAxis: {
+        type: 'time',
+        name: '事件时间',
+        nameLocation: 'middle',
+        nameGap: 40,
+        axisLabel: { formatter: '{MM}-{dd}' },
+      },
       yAxis: {
-        type: 'value',
+        type: 'category',
         name: '重要度',
-        min: 0.5,
-        max: 5.5,
-        interval: 1,
-        axisLabel: { formatter: (v) => IMPORTANCE_LABEL[v] || v },
+        data: ['常规', '局部', '区域', '全国重要', '重大'],
+        splitLine: { show: true, lineStyle: { type: 'dashed' } },
       },
       series: [
         {
           type: 'scatter',
           data: points,
           emphasis: { focus: 'self', scale: 1.4 },
+          label: {
+            show: points.length <= 8,
+            position: 'right',
+            formatter: (p) => p.data.name,
+            fontSize: 11,
+            color: '#606266',
+          },
         },
       ],
     },
     true,
   )
-}
 
-function handleResize() {
-  chart?.resize()
+  instance.resize()
 }
 
 function exportReport() {
@@ -104,7 +127,8 @@ function exportReport() {
 
 onMounted(load)
 onUnmounted(() => {
-  window.removeEventListener('resize', handleResize)
+  observer?.disconnect()
+  observer = null
   chart?.dispose()
   chart = null
 })
@@ -120,12 +144,14 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <el-descriptions v-if="stats" :column="3" border size="small">
-      <el-descriptions-item label="事件总数">{{ stats.total }}</el-descriptions-item>
-      <el-descriptions-item label="时间跨度">
-        {{ stats.earliest || '—' }} ~ {{ stats.latest || '—' }}
-      </el-descriptions-item>
-      <el-descriptions-item label="类别分布">
+    <div v-if="stats" class="stat-row">
+      <div class="stat"><span class="stat-label">事件总数</span><b>{{ stats.total }}</b></div>
+      <div class="stat">
+        <span class="stat-label">时间跨度</span>
+        <b>{{ stats.earliest || '—' }}</b><span class="muted"> ~ {{ stats.latest || '—' }}</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">类别分布</span>
         <el-tag
           v-for="(count, name) in stats.by_category"
           :key="name"
@@ -136,12 +162,12 @@ onUnmounted(() => {
         >
           {{ name }} {{ count }}
         </el-tag>
-      </el-descriptions-item>
-    </el-descriptions>
+      </div>
+    </div>
 
-    <div v-loading="loading" style="margin-top: 16px">
+    <div v-loading="loading" style="margin-top: 8px">
       <el-empty v-if="!events.length" description="还没有事件，先上传文档并完成抽取" />
-      <div v-show="events.length" ref="chartRef" style="width: 100%; height: 420px"></div>
+      <div v-show="events.length" ref="chartRef" class="chart-box"></div>
     </div>
 
     <p class="muted">
@@ -149,3 +175,30 @@ onUnmounted(() => {
     </p>
   </div>
 </template>
+
+<style scoped>
+.stat-row {
+  display: flex;
+  gap: 32px;
+  align-items: center;
+  padding: 10px 14px;
+  background: #f5f7fa;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.stat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stat-label {
+  color: var(--muted);
+}
+
+.chart-box {
+  width: 100%;
+  height: 420px;
+}
+</style>
