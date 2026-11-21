@@ -1,7 +1,7 @@
-"""后台任务：调用 MinerU 解析 PDF。
+"""后台任务：解析 PDF 与抽取事件。
 
 约定（风险 R5）：任务内部把结果写回数据库，**任何异常都落成 `failed` 并记录错误**，
-不让文档卡在 `parsing`；异常同时写日志，便于排查。
+不让文档停在 `parsing` / `extracting`；异常同时写日志，便于排查。
 """
 
 import logging
@@ -10,6 +10,7 @@ from app.core.config import PROJECT_ROOT, settings
 from app.core.db import SessionLocal
 from app.model import Document, DocumentStatus
 from app.pipeline.mineru import parse_pdf
+from app.service import extraction_service
 
 logger = logging.getLogger(__name__)
 
@@ -28,11 +29,18 @@ def _compact_error(exc: Exception, limit: int = 800) -> str:
     return text[:limit]
 
 
-def parse_document(document_id: int) -> dict:
-    """把指定文档解析成 Markdown。
+def _mark_failed(db, document_id: int, exc: Exception, stage: str) -> None:
+    logger.exception("%s 失败 document_id=%s", stage, document_id)
+    db.rollback()
+    failed = db.get(Document, document_id)
+    if failed is not None:
+        failed.status = DocumentStatus.FAILED
+        failed.error_message = _compact_error(exc)
+        db.commit()
 
-    返回 dict 用于 RQ 记录结果；真正的状态以数据库为准。
-    """
+
+def parse_document(document_id: int) -> dict:
+    """把指定文档解析成 Markdown。返回 dict 供 RQ 记录；状态以数据库为准。"""
     with SessionLocal() as db:
         doc = db.get(Document, document_id)
         if doc is None:
@@ -49,13 +57,7 @@ def parse_document(document_id: int) -> dict:
         try:
             result = parse_pdf(pdf_path, out_dir)
         except Exception as exc:  # noqa: BLE001  任何失败都要落库，不能抛给队列后就不管
-            logger.exception("解析失败 document_id=%s", document_id)
-            db.rollback()
-            failed = db.get(Document, document_id)
-            if failed is not None:
-                failed.status = DocumentStatus.FAILED
-                failed.error_message = _compact_error(exc)
-                db.commit()
+            _mark_failed(db, document_id, exc, "解析")
             return {"ok": False, "document_id": document_id, "error": str(exc)[:1000]}
 
         doc.markdown_path = _rel(result.markdown_path)
@@ -68,3 +70,29 @@ def parse_document(document_id: int) -> dict:
             "markdown_path": doc.markdown_path,
             "elapsed": round(result.elapsed, 1),
         }
+
+
+def extract_document(document_id: int) -> dict:
+    """对已解析的文档抽取事件。"""
+    with SessionLocal() as db:
+        doc = db.get(Document, document_id)
+        if doc is None:
+            logger.warning("document %s 不存在", document_id)
+            return {"ok": False, "document_id": document_id, "error": "not found"}
+
+        if not doc.markdown_path:
+            _mark_failed(db, document_id, RuntimeError("文档还没有解析结果，无法抽取"), "抽取")
+            return {"ok": False, "document_id": document_id, "error": "not parsed"}
+
+        doc.status = DocumentStatus.EXTRACTING
+        doc.error_message = None
+        db.commit()
+
+        try:
+            count = extraction_service.extract_for_document(db, doc)
+        except Exception as exc:  # noqa: BLE001
+            _mark_failed(db, document_id, exc, "抽取")
+            return {"ok": False, "document_id": document_id, "error": str(exc)[:1000]}
+
+        logger.info("抽取完成 document_id=%s 事件数=%d", document_id, count)
+        return {"ok": True, "document_id": document_id, "events": count}

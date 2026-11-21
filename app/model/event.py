@@ -26,6 +26,8 @@ class Event(Base):
         String(16), nullable=True, comment="时间精度：day / month / year"
     )
     location: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    actors: Mapped[Optional[str]] = mapped_column(Text, nullable=True, comment="参与方，逗号分隔")
+    category: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, comment="事件类别")
     importance: Mapped[int] = mapped_column(
         Integer, default=1, comment="重要度 1-5，提示词必须给判据"
     )

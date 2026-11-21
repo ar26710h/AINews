@@ -18,6 +18,7 @@ class DocumentStatus:
     UPLOADED = "uploaded"      # 已上传，等待解析
     PARSING = "parsing"        # 解析中（MinerU）
     PARSED = "parsed"          # 已得到 Markdown
+    EXTRACTING = "extracting"  # 抽取中（大模型）
     EXTRACTED = "extracted"    # 已抽取出事件
     FAILED = "failed"          # 任一步失败
 

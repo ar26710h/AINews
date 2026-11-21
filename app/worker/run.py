@@ -34,7 +34,7 @@ from app.worker.queue import parse_queue, redis_conn
 # Windows 没有 os.fork，只能用 SimpleWorker
 WORKER_CLASS = SimpleWorker if os.name == "nt" else Worker
 
-STUCK_MESSAGE = "worker 中断，解析未完成，请重新触发"
+STUCK_MESSAGE = "worker 中断，处理未完成，请重新触发"
 
 
 def reconcile_stuck_documents() -> int:
@@ -45,7 +45,15 @@ def reconcile_stuck_documents() -> int:
     不清理的话它会永久卡住，前端既看不到结果也无法重试。
     """
     with SessionLocal() as db:
-        stuck = list(db.scalars(select(Document).where(Document.status == DocumentStatus.PARSING)))
+        stuck = list(
+            db.scalars(
+                select(Document).where(
+                    Document.status.in_(
+                        [DocumentStatus.PARSING, DocumentStatus.EXTRACTING]
+                    )
+                )
+            )
+        )
         for doc in stuck:
             doc.status = DocumentStatus.FAILED
             doc.error_message = STUCK_MESSAGE
