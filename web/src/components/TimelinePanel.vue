@@ -92,7 +92,9 @@ function renderChart() {
         name: '事件时间',
         nameLocation: 'middle',
         nameGap: 40,
-        axisLabel: { formatter: '{MM}-{dd}' },
+        // 只跨一两天时，默认会细分到小时但标签只显示月-日，导致一排相同的日期
+        minInterval: 24 * 3600 * 1000,
+        axisLabel: { formatter: '{yyyy}-{MM}-{dd}', hideOverlap: true },
       },
       yAxis: {
         type: 'category',
@@ -107,7 +109,7 @@ function renderChart() {
           emphasis: { focus: 'self', scale: 1.4 },
           label: {
             show: points.length <= 8,
-            position: 'right',
+            position: 'top',
             formatter: (p) => p.data.name,
             fontSize: 11,
             color: '#606266',
