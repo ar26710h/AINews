@@ -1,0 +1,10 @@
+"""ORM 模型统一出口。
+
+新增模型后必须在这里 import 一次，否则 `Base.metadata` 里没有它的表，
+`create_all` 不会建表。
+"""
+
+from app.model.document import Document, DocumentStatus
+from app.model.event import Event
+
+__all__ = ["Document", "DocumentStatus", "Event"]
