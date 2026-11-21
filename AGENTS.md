@@ -34,6 +34,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\env\stop-all.ps1                       # 收工
 
 uvicorn app.main:app --reload --reload-dir app --port 8000
+python -m app.worker.run                  # 异步 worker（单进程，勿提高并发）
 cd web; npm run dev
 pytest -q
 ```

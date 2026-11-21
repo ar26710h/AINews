@@ -43,10 +43,14 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 # 3) 启动后端（只监听 app/ 的改动，避免扫描 env/ 与 data/）
 uvicorn app.main:app --reload --reload-dir app --port 8000
 
-# 4) 随时自检
+# 4) 另开一个窗口跑异步 worker（单进程，切勿提高并发，否则 GPU 会 OOM）
+. .\env\env.ps1
+python -m app.worker.run
+
+# 5) 随时自检
 powershell -NoProfile -ExecutionPolicy Bypass -File .\env\check-env.ps1
 
-# 5) 收工
+# 6) 收工
 powershell -NoProfile -ExecutionPolicy Bypass -File .\env\stop-all.ps1
 ```
 
