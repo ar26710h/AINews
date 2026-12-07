@@ -21,7 +21,10 @@ export const startExtract = (id) => unwrap(http.post(`/documents/${id}/extract`)
 
 export const listEvents = (id) => unwrap(http.get(`/documents/${id}/events`))
 
-export const getTimeline = () => unwrap(http.get('/timeline'))
+export const getTimeline = (params) => unwrap(http.get('/timeline', { params }))
 
 // 报告是文件下载，交给浏览器处理 Content-Disposition
-export const reportUrl = '/api/timeline/report'
+export const reportUrl = (params) => {
+  const query = new URLSearchParams(params || {}).toString()
+  return `/api/timeline/report${query ? `?${query}` : ''}`
+}

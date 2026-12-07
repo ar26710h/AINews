@@ -6,6 +6,8 @@ import { getTimeline, reportUrl } from '../api'
 const loading = ref(false)
 const events = ref([])
 const stats = ref(null)
+// 默认只显示“已发生”；计划/背景事件不删除，勾选后可见
+const showPlanned = ref(false)
 const chartRef = ref(null)
 let chart = null
 let observer = null
@@ -27,7 +29,7 @@ const IMPORTANCE_LABEL = { 1: '常规', 2: '局部', 3: '区域', 4: '全国重�
 async function load() {
   loading.value = true
   try {
-    const data = await getTimeline()
+    const data = await getTimeline({ include_planned: showPlanned.value })
     events.value = data.events
     stats.value = data.stats
     await nextTick()
@@ -35,6 +37,10 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function togglePlanned() {
+  load()
 }
 
 /**
@@ -60,14 +66,26 @@ function renderChart() {
     .filter((e) => e.event_time)
     .map((e) => ({
       name: e.title,
+      // y 轴是 category，所以 value[1] 放标签；数值另外放进 importance 供提示框使用
       value: [e.event_time, IMPORTANCE_LABEL[e.importance] || '其它'],
+      importance: e.importance,
+      precision: e.time_precision,
+      status: e.event_status || '已发生',
       category: e.category,
       confidence: e.confidence,
       evidence: e.evidence,
       filename: e.filename,
+      sources: e.sources || [],
       itemStyle: { color: CATEGORY_COLOR[e.category] || CATEGORY_COLOR['其它'] },
       symbolSize: 12 + (e.confidence || 0) * 16,
     }))
+
+  // 只精确到月的事件，时间显示成“2024-10（月）”，避免被误读成当月 1 日
+  const timeText = (d) => (d.precision === 'month' ? `${String(d.value[0]).slice(0, 7)}（月）` : d.value[0])
+  const sourceText = (d) => {
+    const names = (d.sources || []).map((s) => s.filename)
+    return names.length ? names.join('、') : d.filename
+  }
 
   instance.setOption(
     {
@@ -78,12 +96,15 @@ function renderChart() {
           const d = p.data
           return [
             `<b>${d.name}</b>`,
-            `时间：${d.value[0]}`,
-            `类别：${d.category}　重要度：${d.value[1]}（${IMPORTANCE_LABEL[d.value[1]] || ''}）`,
+            `时间：${timeText(d)}`,
+            `类别：${d.category}　重要度：${d.value[1]}（${d.importance}）`,
+            d.status && d.status !== '已发生' ? `<span style="color:#e6a23c">状态：${d.status}</span>` : '',
             `置信度：${d.confidence}`,
-            `来源：${d.filename}`,
+            `来源：${sourceText(d)}`,
             `<span style="color:#909399">证据：${(d.evidence || '').slice(0, 80)}…</span>`,
-          ].join('<br/>')
+          ]
+            .filter(Boolean)
+            .join('<br/>')
         },
       },
       grid: { left: 90, right: 40, top: 40, bottom: 70 },
@@ -124,7 +145,7 @@ function renderChart() {
 }
 
 function exportReport() {
-  window.open(reportUrl, '_blank')
+  window.open(reportUrl({ include_planned: showPlanned.value }), '_blank')
 }
 
 onMounted(load)
@@ -141,6 +162,9 @@ onUnmounted(() => {
     <div class="toolbar">
       <h2>事件时间线</h2>
       <div>
+        <el-checkbox v-model="showPlanned" size="small" style="margin-right: 12px" @change="togglePlanned">
+          显示计划/背景
+        </el-checkbox>
         <el-button size="small" @click="load">刷新</el-button>
         <el-button size="small" type="primary" @click="exportReport">导出 Markdown 报告</el-button>
       </div>
@@ -166,6 +190,10 @@ onUnmounted(() => {
         </el-tag>
       </div>
     </div>
+
+    <p v-if="stats && stats.planned_hidden" class="muted" style="margin: 4px 0 0">
+      已隐藏 {{ stats.planned_hidden }} 条“计划/背景”事件（勾选上方复选框可查看）
+    </p>
 
     <div v-loading="loading" style="margin-top: 8px">
       <el-empty v-if="!events.length" description="还没有事件，先上传文档并完成抽取" />
