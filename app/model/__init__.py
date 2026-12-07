@@ -6,5 +6,6 @@
 
 from app.model.document import Document, DocumentStatus
 from app.model.event import Event
+from app.model.task import AnalysisTask, TaskStatus
 
-__all__ = ["Document", "DocumentStatus", "Event"]
+__all__ = ["Document", "DocumentStatus", "Event", "AnalysisTask", "TaskStatus"]

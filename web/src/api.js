@@ -31,3 +31,14 @@ export const reportUrl = (params) => {
   const query = new URLSearchParams(params || {}).toString()
   return `/api/timeline/report${query ? `?${query}` : ''}`
 }
+
+// F3/F4：提交查询、查看任务列表与命中事件
+export const createQuery = (query, documentIds) =>
+  unwrap(http.post('/queries', {
+    query,
+    document_ids: documentIds && documentIds.length ? documentIds : null,
+  }))
+
+export const listTasks = () => unwrap(http.get('/tasks'))
+
+export const getTask = (id) => unwrap(http.get(`/tasks/${id}`))

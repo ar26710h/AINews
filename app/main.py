@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from app.api.documents import router as documents_router
 from app.api.health import router as health_router
+from app.api.queries import router as queries_router
 from app.api.timeline import router as timeline_router
 from app.core.config import settings
 from app.core.errors import register_error_handlers
@@ -29,6 +30,7 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
     app.include_router(health_router)
     app.include_router(documents_router)
+    app.include_router(queries_router)
     app.include_router(timeline_router)
 
     @app.get("/")

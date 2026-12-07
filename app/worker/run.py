@@ -28,8 +28,12 @@ from rq.worker import SimpleWorker
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
-from app.model import Document, DocumentStatus
+from app.model import AnalysisTask, Document, DocumentStatus, TaskStatus
 from app.worker.queue import parse_queue, redis_conn
+# 显式导入任务模块：RQ 在真正执行任务时才按函数名反查模块，
+# 懒加载失败会被它包成一句 "Invalid attribute name"，掩盖真实 ImportError。
+# 提前导入既能在启动时暴露问题，也保证 app.worker.tasks 已在 sys.modules 里。
+from app.worker import tasks as _tasks  # noqa: F401
 
 # Windows 没有 os.fork，只能用 SimpleWorker
 WORKER_CLASS = SimpleWorker if os.name == "nt" else Worker
@@ -61,6 +65,30 @@ def reconcile_stuck_documents() -> int:
         return len(stuck)
 
 
+def reconcile_stuck_tasks() -> int:
+    """启动对账：把上次进程被杀时停在 queued/running 的查询任务标为 failed。
+
+    与文档对账同理：SimpleWorker 没有子进程隔离，进程一死任务就丢了，
+    不清理的话任务列表会永远显示“排队中”。
+    """
+    from datetime import datetime
+
+    with SessionLocal() as db:
+        stuck = list(
+            db.scalars(
+                select(AnalysisTask).where(
+                    AnalysisTask.status.in_([TaskStatus.QUEUED, TaskStatus.RUNNING])
+                )
+            )
+        )
+        for task in stuck:
+            task.status = TaskStatus.FAILED
+            task.error_message = "worker 重启，任务中断，请重新提交查询"
+            task.finished_at = datetime.now()
+        db.commit()
+        return len(stuck)
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -71,6 +99,10 @@ def main() -> None:
     recovered = reconcile_stuck_documents()
     if recovered:
         log.warning("启动对账：%d 个卡在 parsing 的文档已标记为 failed", recovered)
+
+    recovered_tasks = reconcile_stuck_tasks()
+    if recovered_tasks:
+        log.warning("启动对账：%d 个中断的查询任务已标记为 failed", recovered_tasks)
 
     worker = WORKER_CLASS([parse_queue], connection=redis_conn)
     log.info(

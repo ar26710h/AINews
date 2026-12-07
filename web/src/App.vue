@@ -10,6 +10,7 @@ import {
   deleteDocument,
 } from './api'
 import TimelinePanel from './components/TimelinePanel.vue'
+import QueryPanel from './components/QueryPanel.vue'
 
 const activeTab = ref('docs')
 const docs = ref([])
@@ -201,6 +202,10 @@ onUnmounted(() => {
           style="margin-top: 12px"
         />
       </div>
+    </el-tab-pane>
+
+    <el-tab-pane label="查询" name="query">
+      <QueryPanel />
     </el-tab-pane>
 
     <el-tab-pane label="时间线" name="timeline">

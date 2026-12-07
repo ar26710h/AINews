@@ -10,7 +10,7 @@ from app.core.config import PROJECT_ROOT, settings
 from app.core.db import SessionLocal
 from app.model import Document, DocumentStatus
 from app.pipeline.mineru import parse_pdf
-from app.service import extraction_service
+from app.service import extraction_service, query_service
 
 logger = logging.getLogger(__name__)
 
@@ -96,3 +96,9 @@ def extract_document(document_id: int) -> dict:
 
         logger.info("抽取完成 document_id=%s 事件数=%d", document_id, count)
         return {"ok": True, "document_id": document_id, "events": count}
+
+
+def run_query_task(task_id: int) -> dict:
+    """执行一次查询任务（F3）：在候选事件里挑出与问题相关的事件。"""
+    with SessionLocal() as db:
+        return query_service.run_task(db, task_id)
