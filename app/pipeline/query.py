@@ -34,24 +34,28 @@ SYSTEM_PROMPT = """你是新闻事件的检索助手。用户会给出一个中�
 - 问题里有“多少/哪些/几”这类词时，凡是标题或摘要里出现相关数字、阶段名称的都要选；
 - 确实无关的不要硬凑，但不要因为“不够核心”而漏掉同主题的节点。
 
-输出严格 JSON：{"event_ids": [1, 5, 9], "reason": "一句话说明筛选依据"}
-event_ids 只能来自候选事件里的 id。只输出 JSON，不要解释性文字。"""
+输出严格 JSON：{"event_ids": [173, 178, 185], "reason": "一句话说明筛选依据"}
+event_ids 必须写候选事件里 **id= 后面的数字**（不是行号，列表没有行号）。
+只输出 JSON，不要解释性文字。"""
 
 
-def _event_line(index: int, event: dict) -> str:
+def _event_line(event: dict) -> str:
     parts = [f"id={event['id']}"]
     if event.get("event_time"):
         parts.append(event["event_time"])
     parts.append(event.get("title") or "")
     if event.get("summary"):
-        parts.append(f"（{event['summary'][:80]}）")
+        parts.append(f"（{event['summary'][:120]}）")
     if event.get("category"):
         parts.append(f"[{event['category']}]")
-    return f"{index}. " + " ".join(parts)
+    if event.get("actors"):
+        parts.append(f"<{event['actors'][:40]}>")
+    return " ".join(parts)
 
 
 def _ask(client: OpenAI, query: str, events: list[dict]) -> list[int]:
-    listing = "\n".join(_event_line(i + 1, e) for i, e in enumerate(events))
+    # 只给 id、不给行号：行号和 id 同时出现时，模型会把行号当成 id 返回
+    listing = "\n".join(_event_line(e) for e in events)
     user = f"【问题】{query}\n\n【候选事件】\n{listing}"
     resp = client.chat.completions.create(
         model=settings.llm_model,
@@ -59,7 +63,7 @@ def _ask(client: OpenAI, query: str, events: list[dict]) -> list[int]:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user},
         ],
-        temperature=0.1,
+        temperature=0.0,
         response_format={"type": "json_object"},
     )
     content = resp.choices[0].message.content or "{}"
@@ -67,8 +71,20 @@ def _ask(client: OpenAI, query: str, events: list[dict]) -> list[int]:
         data = json.loads(content)
     except json.JSONDecodeError:
         return []
-    ids = data.get("event_ids") or []
-    return [int(i) for i in ids if isinstance(i, (int, str)) and str(i).isdigit()]
+
+    by_id = {e["id"]: e for e in events}
+    result: list[int] = []
+    for raw in data.get("event_ids") or []:
+        text = str(raw).strip()
+        if not text.isdigit():
+            continue
+        value = int(text)
+        if value in by_id:
+            result.append(value)
+        elif 1 <= value <= len(events):
+            # 兜底：模型给的是行号，按位置映射回真实 id
+            result.append(events[value - 1]["id"])
+    return result
 
 
 def select_events(query: str, events: list[dict]) -> list[int]:
