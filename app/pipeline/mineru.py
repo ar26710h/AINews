@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.core.config import settings
+from app.pipeline.pdf_check import InvalidPdfError, ensure_acceptable
 
 
 class MinerUError(RuntimeError):
@@ -82,12 +83,29 @@ def _tail(path: Path, lines: int = 40) -> str:
     return "\n".join(content[-lines:])
 
 
+def _diagnose(tail: str) -> str:
+    """把底层日志翻译成用户看得懂的一句话。
+
+    MinerU 崩溃时日志里是几十行 PyTorch 堆栈，直接抛给用户等于没说；
+    这里只识别最常见的几种，识别不出就给一句通用的。
+    """
+    low = tail.lower()
+    if "out of memory" in low or "cuda error" in low:
+        return "显存不足——这篇文档的版面/公式超出当前 GPU 能承受的范围，建议拆分页数或换更小的文档"
+    if "timeout" in low or "timed out" in low:
+        return "解析超时"
+    if "no such file" in low or "not found" in low:
+        return "解析过程中找不到输入文件"
+    return "MinerU 没有给出可用的解析结果"
+
+
 def parse_pdf(
     pdf_path: Path | str,
     out_dir: Path | str,
     *,
     language: str | None = None,
     device: str | None = None,
+    formula: bool | None = None,
     timeout: int = 1800,
 ) -> ParseResult:
     """调用 MinerU 把 PDF 解析成 Markdown，返回产物路径与耗时。"""
@@ -96,8 +114,16 @@ def parse_pdf(
     if not pdf.exists():
         raise MinerUError(f"PDF 不存在：{pdf}")
 
+    # 兜底检查：上传接口已经挡过一次，这里再挡一次，
+    # 覆盖“改动前就存在的旧记录”和“直接调用本模块/命令行”的情况。
+    try:
+        ensure_acceptable(pdf)
+    except InvalidPdfError as exc:
+        raise MinerUError(exc.message) from exc
+
     exe = _mineru_executable()
     out.mkdir(parents=True, exist_ok=True)
+    use_formula = settings.mineru_formula if formula is None else formula
     cmd = [
         str(exe),
         "-p", str(pdf),
@@ -106,6 +132,8 @@ def parse_pdf(
         "-d", device or settings.mineru_device,
         "-l", language or settings.mineru_language,
         "--source", settings.mineru_model_source,
+        # 新闻里的百分数会被公式模型当公式，转成 LaTeX 且极耗时间，默认关闭
+        "-f", "True" if use_formula else "False",
     ]
 
     log_path = out / "mineru.log"
@@ -124,12 +152,15 @@ def parse_pdf(
 
     elapsed = time.time() - started
     if proc.returncode != 0:
-        raise MinerUError(f"MinerU 退出码 {proc.returncode}", _tail(log_path))
+        tail = _tail(log_path)
+        raise MinerUError(f"MinerU 解析失败（退出码 {proc.returncode}）：{_diagnose(tail)}", tail)
 
     # MinerU 输出结构：<out>/<pdf名>/auto/<pdf名>.md
     candidates = sorted(out.rglob("*.md"), key=lambda p: p.stat().st_size, reverse=True)
     if not candidates:
-        raise MinerUError("解析完成但没有产出 Markdown", _tail(log_path))
+        tail = _tail(log_path)
+        # 注意：MinerU 内部崩溃时进程仍可能返回 0，所以“没产出”必须结合日志判断原因
+        raise MinerUError(f"解析没有产出 Markdown：{_diagnose(tail)}", tail)
 
     return ParseResult(markdown_path=candidates[0], elapsed=elapsed, command=cmd)
 

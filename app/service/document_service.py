@@ -1,6 +1,6 @@
-"""文档业务：接收上传 → 落盘 → 写库。
+"""文档业务：接收上传 → 落盘 → 合理性检查 → 写库。
 
-本步只做“存下来”，不解析、不抽取。
+本步只做“存下来并确认它能被处理”，不解析、不抽取。
 """
 
 import re
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.config import PROJECT_ROOT, settings
 from app.core.errors import ApiError
 from app.model import Document, DocumentStatus
+from app.pipeline.pdf_check import InvalidPdfError, ensure_acceptable
 
 ALLOWED_SUFFIXES = {".pdf"}
 MAX_UPLOAD_MB = 50
@@ -65,10 +66,23 @@ def create_from_upload(db: Session, upload: UploadFile) -> Document:
     finally:
         upload.file.close()
 
+    # 落盘后立刻做一次“是不是单篇新闻”的检查：不合格的文件当场拒绝，
+    # 不进入解析队列，也就不会白跑几分钟 GPU 再报一个看不懂的错。
+    try:
+        info = ensure_acceptable(target)
+    except InvalidPdfError as exc:
+        target.unlink(missing_ok=True)
+        try:
+            target_dir.rmdir()
+        except OSError:
+            pass
+        raise ApiError(400, exc.code, exc.message) from exc
+
     doc = Document(
         filename=filename,
         stored_path=_to_rel(target),
         status=DocumentStatus.UPLOADED,
+        page_count=info.pages,
     )
     db.add(doc)
     db.commit()
