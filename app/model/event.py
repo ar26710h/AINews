@@ -31,6 +31,12 @@ class Event(Base):
     importance: Mapped[int] = mapped_column(
         Integer, default=1, comment="重要度 1-5，提示词必须给判据"
     )
+    event_status: Mapped[str] = mapped_column(
+        String(16),
+        default="已发生",
+        index=True,
+        comment="已发生 / 计划 / 背景；展示层默认只显示“已发生”",
+    )
     evidence: Mapped[Optional[str]] = mapped_column(
         Text, nullable=True, comment="原文证据片段（入库前已归一化校验）"
     )

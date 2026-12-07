@@ -12,11 +12,12 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from openai import OpenAI
@@ -25,8 +26,8 @@ from app.core.config import settings
 
 MAX_CHUNK_CHARS = 2500
 
-SYSTEM_PROMPT = """你是新闻事件抽取助手。输入是一段中文新闻文本（可能来自 PDF 解析，含图表说明等噪声），
-请只抽取文本中**明确陈述**的事件，不要推测、不要补充常识。
+SYSTEM_PROMPT = """你是新闻事件抽取助手。输入是一段中文新闻正文（可能来自 PDF 解析，含表格、图表说明等噪声），
+以及这篇文章的文件名与发布日期。请抽取正文中**明确陈述**的事件，不要推测、不要补充常识。
 
 输出严格 JSON，格式：
 {"events":[{
@@ -38,18 +39,43 @@ SYSTEM_PROMPT = """你是新闻事件抽取助手。输入是一段中文新闻�
   "actors": ["主要参与方，最多 5 个"],
   "category": "政策|事故|会议|经济|科技|社会|军事|其它",
   "importance": 1,
+  "status": "已发生|计划|背景",
   "evidence": "原文中支撑该事件的一句原话，必须逐字摘录",
   "confidence": 0.0
 }]}
 
-规则：
-- 没有明确事件的文本，返回 {"events": []}，不要硬凑。
-- importance 必须按这个标尺打分，不要一律填 1：
-  1=常规通报/例行消息；2=局部影响；3=区域性影响或行业影响；
-  4=全国性重要事件；5=全国性重大政策或重大事故。
-- evidence 必须**逐字**来自原文，不要改写、不要补标点。
-- confidence 用 0–1 表示你对这条事件判断的把握。
-- 只输出 JSON，不要任何解释性文字。"""
+抽取规则：
+1. **逐条穷举**：同一段里出现多个时间节点时，每个节点单独输出一条事件，
+   禁止合并成一条，也禁止只挑“最重要”的一条。宁可多抽，也不要把原文写明的事件漏掉。
+2. **时间归一化**：用户会给出【文章发布日期】。
+   - 文中写“2025 年 4 月 10 日”这类带年份的，直接采用；
+   - 只写“4 月 10 日”的，用发布日期推断年份：该月日不晚于发布日期就用发布年，
+     晚于发布日期则用发布年减一（跨年报道）；
+   - 只写“10 日”的，用发布年月的月份；
+   - 实在推不出年份时 event_time 给 null、time_precision 给 unknown，不要瞎猜。
+3. **表格不逐行拆事件**：表格用于补充事实细节，不要把表格每一行都当成独立事件；
+   同一时点不同企业的税率差异，写进同一条事件的 summary，不要一家企业一条。
+4. **只到月的不要补日**：原文只写“2024 年 5 月”“2024 年 10 月”时，
+   event_time 写"YYYY-MM"、time_precision 写 month，**不要编造“-01”日**。
+5. **期间/期限/计划不是事件**：调查期、补贴调查期、损害评估期、征求意见期、截止日、
+   “最迟某日前作出”“计划于某时投产”这类时间范围、规定或预告，不要当成已发生事件输出。
+6. **同一件事不要拆成多条**：同一时间、同一主体的同一件事只输出一条；
+7. **标题带关键数字**：税率、票数、金额、期限等写进标题（如“终裁税率 17.0%/18.9%/35.3%”），
+   便于后续按关键词检索。
+8. **数字按原文写**：17.4%、45.3% 保持数字形式，不要改写成“十七点四”。
+9. **importance 必须按标尺打分**，不要一律填同一个值：
+   1=常规通报/例行消息；2=局部影响；3=区域性影响或行业影响；4=全国性重要事件；
+   5=全国性重大政策或重大事故。
+10. **status 逐条判断，不要一律填“已发生”**：
+    - 已发生：原文明确写了时间，且动作已经完成（发布/公布/生效/决定/表决/签署/宣布）；
+    - 计划：尚未发生——含“将/拟/计划/有望/预计/最迟…前作出/若…则…”等表述，
+      或时间点晚于文章发布日期；
+    - 背景：回顾、对比、铺垫性质，不属于本文报道的时间线
+      （如“2024 年起加征的税”“相比之下，美国…”）。
+11. **evidence 必须逐字摘自【正文】**中的一句话，不要改写、不要补标点，也不要引用【文章元信息】。
+12. **confidence** 用 0–1 表示你对这条事件判断的把握；年份若是推断出来的，不要给太高。
+13. 没有明确事件的文本，返回 {"events": []}，不要硬凑。
+14. 只输出 JSON，不要任何解释性文字。"""
 
 
 class LLMError(RuntimeError):
@@ -98,12 +124,14 @@ def chunk_markdown(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
     return [c for c in chunks if len(c.strip()) >= 80]
 
 
-def _ask(client: OpenAI, chunk: str) -> list[dict]:
+def _ask(client: OpenAI, chunk: str, context: str = "") -> list[dict]:
+    # 元信息与正文分开传：模型看得到发布日期，但 evidence 只能摘自【正文】
+    user_content = f"{context}\n\n【正文】\n{chunk}" if context else chunk
     kwargs = {
         "model": settings.llm_model,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": chunk},
+            {"role": "user", "content": user_content},
         ],
         "temperature": 0.1,
     }
@@ -160,11 +188,22 @@ def _clean(event: dict, chunk: str) -> dict | None:
     if precision == "unknown" and event.get("time_precision") in {"day", "month", "year"}:
         precision = event["time_precision"]
 
+    # 模型很容易把“2024 年 5 月”补成 2024-05-01。原文里没有“1 日”出现时，
+    # 说明这个“日”是编出来的，降级为月精度，避免时间线上出现凭空的 1 号节点。
+    if precision == "day" and event_time and event_time.day == 1:
+        if not re.search(r"(?<!\d)0?1\s*日", chunk):
+            precision = "month"
+
     actors = event.get("actors") or []
     if isinstance(actors, list):
         actors = "、".join(str(a).strip() for a in actors if str(a).strip())[:200]
     else:
         actors = str(actors)[:200]
+
+    # 语义状态由模型判断；缺失时不猜，按“已发生”处理（宁可多显示，不要误隐藏）
+    status = str(event.get("status") or "").strip()
+    if status not in {"已发生", "计划", "背景"}:
+        status = "已发生"
 
     return {
         "title": title[:200],
@@ -175,42 +214,95 @@ def _clean(event: dict, chunk: str) -> dict | None:
         "actors": actors or None,
         "category": (str(event.get("category")).strip()[:32] if event.get("category") else None),
         "importance": importance,
+        "event_status": status,
         "evidence": evidence[:2000],
         "confidence": confidence,
         "evidence_matched": hit,
     }
 
 
-def extract_from_markdown(markdown: str, *, verbose: bool = False) -> list[dict]:
-    """整篇 Markdown → 事件列表（已校验、时间去重）。"""
+def extract_from_markdown(
+    markdown: str,
+    *,
+    published_at: date | None = None,
+    source_name: str | None = None,
+    verbose: bool = False,
+) -> list[dict]:
+    """整篇 Markdown → 事件列表（已校验、块内去重）。
+
+    published_at：文章发布日期，用于把“4 月 10 日”这类相对日期补全年份。
+    source_name：原始文件名，一并给模型做上下文（也方便日志排查）。
+    """
     client = _client()
+
+    meta = []
+    if source_name:
+        meta.append(f"文件名：{source_name}")
+    if published_at:
+        meta.append(f"发布日期：{published_at.isoformat()}")
+    else:
+        meta.append("发布日期：未知（无法推断年份的时间就留空，不要猜）")
+    context = "【文章元信息】" + "；".join(meta)
+
     results: list[dict] = []
 
     for index, chunk in enumerate(chunk_markdown(markdown), start=1):
         if verbose:
             print(f"[chunk {index}] {len(chunk)} 字")
         started = time.time()
-        for raw in _ask(client, chunk):
+        for raw in _ask(client, chunk, context):
             cleaned = _clean(raw, chunk)
             if cleaned:
                 results.append(cleaned)
         if verbose:
             print(f"[chunk {index}] done {time.time() - started:.1f}s")
 
-    # 同一事件可能被相邻块重复抽到，按标题去重
-    seen: set[str] = set()
-    unique: list[dict] = []
-    for item in results:
-        key = normalize(item["title"])
-        if key and key not in seen:
-            seen.add(key)
-            unique.append(item)
-    return unique
+    return _dedupe(results)
+
+
+def _similar(a: str, b: str) -> float:
+    """标题相似度（0–1），用于判断两条记录是不是同一件事的不同说法。"""
+    return difflib.SequenceMatcher(None, normalize(a), normalize(b)).ratio()
+
+
+def _dedupe(events: list[dict]) -> list[dict]:
+    """文档内去重：同一天 + 标题相似 → 视为同一件事，合并成一条。
+
+    为什么需要：模型常把同一件事写成两种说法（“启动调查”/“正式立案调查”），
+    标题不完全相同，只按字符串去重拦不住，时间线上就会出现两个节点。
+    合并时保留信息更全的一条（summary 更长者），actors 取并集，取较高的 importance/confidence。
+    """
+    kept: list[dict] = []
+    for item in events:
+        merged = False
+        for exist in kept:
+            same_day = item["event_time"] and exist["event_time"] and item["event_time"].date() == exist["event_time"].date()
+            if not same_day:
+                continue
+            if _similar(item["title"], exist["title"]) < 0.55:
+                continue
+            # 合并：保留 summary 更长的，其余字段取更“强”的
+            if len(item.get("summary") or "") > len(exist.get("summary") or ""):
+                exist["summary"] = item["summary"]
+                exist["title"] = item["title"]
+            exist["importance"] = max(exist["importance"], item["importance"])
+            exist["confidence"] = max(exist["confidence"], item["confidence"])
+            exist["evidence_matched"] = exist["evidence_matched"] or item["evidence_matched"]
+            exist["confidence"] = max(exist["confidence"], item["confidence"])
+            if item.get("actors") and exist.get("actors"):
+                exist["actors"] = "、".join(dict.fromkeys((exist["actors"] + "、" + item["actors"]).split("、")))
+            merged = True
+            break
+        if not merged:
+            kept.append(item)
+    return kept
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="从 Markdown 抽取新闻事件")
     parser.add_argument("markdown", help="Markdown 文件路径")
+    parser.add_argument("--published", default=None, help="文章发布日期 YYYY-MM-DD，用于补全年份")
+    parser.add_argument("--name", default=None, help="原始文件名（可选，仅作上下文）")
     args = parser.parse_args(argv)
 
     path = Path(args.markdown)
@@ -218,8 +310,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[fail] 文件不存在：{path}", file=sys.stderr)
         return 1
 
+    published = None
+    if args.published:
+        try:
+            published = date.fromisoformat(args.published)
+        except ValueError:
+            print(f"[fail] --published 格式应为 YYYY-MM-DD", file=sys.stderr)
+            return 1
+
     try:
-        events = extract_from_markdown(path.read_text(encoding="utf-8"), verbose=True)
+        events = extract_from_markdown(
+            path.read_text(encoding="utf-8"),
+            published_at=published,
+            source_name=args.name or path.name,
+            verbose=True,
+        )
     except LLMError as exc:
         print(f"[fail] {exc}", file=sys.stderr)
         return 1
