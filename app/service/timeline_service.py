@@ -91,15 +91,19 @@ def list_timeline(
     date_from: date | None = None,
     date_to: date | None = None,
     category: str | None = None,
+    document_ids: list[int] | None = None,
     include_planned: bool = False,
     limit: int = 500,
 ) -> list[dict]:
     """按事件时间升序返回；没有时间的排在最后。
 
+    document_ids：只统计这几篇文档（None 或空 = 全部）。
     include_planned=False（默认）只返回模型判定为“已发生”的事件：
     “计划/背景”不删除、仍在库里，只是默认不进入时间线与报告。
     """
     stmt = select(Event, Document.filename).join(Document, Document.id == Event.document_id)
+    if document_ids:
+        stmt = stmt.where(Event.document_id.in_(document_ids))
     if not include_planned:
         stmt = stmt.where(Event.event_status == "已发生")
     if date_from:
@@ -134,9 +138,11 @@ def list_timeline(
     return _merge_duplicates(rows)
 
 
-def count_planned(db: Session) -> int:
-    """被默认过滤掉的“计划/背景”事件数，用于在界面上提示。"""
+def count_planned(db: Session, document_ids: list[int] | None = None) -> int:
+    """被默认过滤掉的“计划/背景”事件数，用于在界面上提示（跟随文档筛选）。"""
     stmt = select(Event.id).where(Event.event_status != "已发生")
+    if document_ids:
+        stmt = stmt.where(Event.document_id.in_(document_ids))
     return len(list(db.scalars(stmt)))
 
 

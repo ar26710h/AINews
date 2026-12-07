@@ -82,3 +82,9 @@ def list_events(document_id: int, db: Session = Depends(get_db)) -> dict:
     document_service.get_document(db, document_id)
     events = extraction_service.list_events(db, document_id)
     return {"data": [extraction_service.event_to_dict(e) for e in events]}
+
+
+@router.delete("/{document_id}")
+def delete_document(document_id: int, db: Session = Depends(get_db)) -> dict:
+    """删除文档：连带事件、上传文件与解析产物。不可恢复。"""
+    return {"data": document_service.delete_document(db, document_id)}

@@ -1,13 +1,16 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import * as echarts from 'echarts'
-import { getTimeline, reportUrl } from '../api'
+import { getTimeline, listDocuments, reportUrl } from '../api'
 
 const loading = ref(false)
 const events = ref([])
 const stats = ref(null)
 // 默认只显示“已发生”；计划/背景事件不删除，勾选后可见
 const showPlanned = ref(false)
+// 文档范围：空数组 = 全部文档
+const docOptions = ref([])
+const selectedDocs = ref([])
 const chartRef = ref(null)
 let chart = null
 let observer = null
@@ -26,10 +29,18 @@ const CATEGORY_COLOR = {
 
 const IMPORTANCE_LABEL = { 1: '常规', 2: '局部', 3: '区域', 4: '全国重要', 5: '重大' }
 
+// 只把选中范围传给后端；不选 = 全部
+function docParams() {
+  return selectedDocs.value.length ? { document_ids: selectedDocs.value.join(',') } : {}
+}
+
 async function load() {
   loading.value = true
   try {
-    const data = await getTimeline({ include_planned: showPlanned.value })
+    const data = await getTimeline({
+      include_planned: showPlanned.value,
+      ...docParams(),
+    })
     events.value = data.events
     stats.value = data.stats
     await nextTick()
@@ -39,7 +50,19 @@ async function load() {
   }
 }
 
+async function loadDocs() {
+  try {
+    docOptions.value = await listDocuments()
+  } catch {
+    // 文档列表拉取失败不影响时间线本身
+  }
+}
+
 function togglePlanned() {
+  load()
+}
+
+function onDocsChange() {
   load()
 }
 
@@ -145,10 +168,13 @@ function renderChart() {
 }
 
 function exportReport() {
-  window.open(reportUrl({ include_planned: showPlanned.value }), '_blank')
+  window.open(reportUrl({ include_planned: showPlanned.value, ...docParams() }), '_blank')
 }
 
-onMounted(load)
+onMounted(() => {
+  loadDocs()
+  load()
+})
 onUnmounted(() => {
   observer?.disconnect()
   observer = null
@@ -162,6 +188,25 @@ onUnmounted(() => {
     <div class="toolbar">
       <h2>事件时间线</h2>
       <div>
+        <el-select
+          v-model="selectedDocs"
+          multiple
+          collapse-tags
+          collapse-tags-tooltip
+          clearable
+          filterable
+          size="small"
+          placeholder="全部文档"
+          style="width: 220px; margin-right: 12px"
+          @change="onDocsChange"
+        >
+          <el-option
+            v-for="doc in docOptions"
+            :key="doc.id"
+            :label="`${doc.id}. ${doc.filename}`"
+            :value="doc.id"
+          />
+        </el-select>
         <el-checkbox v-model="showPlanned" size="small" style="margin-right: 12px" @change="togglePlanned">
           显示计划/背景
         </el-checkbox>

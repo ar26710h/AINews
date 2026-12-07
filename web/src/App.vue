@@ -1,12 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listDocuments,
   uploadDocument,
   startParse,
   startExtract,
   listEvents,
+  deleteDocument,
 } from './api'
 import TimelinePanel from './components/TimelinePanel.vue'
 
@@ -92,6 +93,26 @@ async function showEvents(doc) {
   }
 }
 
+// 删除不可恢复，必须二次确认
+async function handleDelete(doc) {
+  try {
+    await ElMessageBox.confirm(
+      `删除《${doc.filename}》会同时删除它抽出的事件与解析产物，无法恢复。`,
+      '确认删除',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteDocument(doc.id)
+    ElMessage.success('已删除')
+    await refresh()
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.error?.message || '删除失败')
+  }
+}
+
 function canParse(doc) {
   return ['uploaded', 'parsed', 'extracted', 'failed'].includes(doc.status)
 }
@@ -151,7 +172,7 @@ onUnmounted(() => {
             </template>
           </el-table-column>
           <el-table-column prop="created_at" label="创建时间" width="170" />
-          <el-table-column label="操作" width="260">
+          <el-table-column label="操作" width="330">
             <template #default="{ row }">
               <el-button size="small" :disabled="!canParse(row)" @click="handleParse(row)">
                 解析
@@ -161,6 +182,9 @@ onUnmounted(() => {
               </el-button>
               <el-button size="small" type="primary" plain @click="showEvents(row)">
                 事件
+              </el-button>
+              <el-button size="small" type="danger" plain @click="handleDelete(row)">
+                删除
               </el-button>
             </template>
           </el-table-column>

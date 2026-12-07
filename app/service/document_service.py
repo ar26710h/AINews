@@ -1,19 +1,20 @@
-"""文档业务：接收上传 → 落盘 → 合理性检查 → 写库。
+"""文档业务：接收上传 → 落盘 → 合理性检查 → 写库；以及删除文档。
 
 本步只做“存下来并确认它能被处理”，不解析、不抽取。
 """
 
 import re
+import shutil
 import uuid
 from pathlib import Path
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import PROJECT_ROOT, settings
 from app.core.errors import ApiError
-from app.model import Document, DocumentStatus
+from app.model import Document, DocumentStatus, Event
 from app.pipeline.pdf_check import InvalidPdfError, ensure_acceptable
 
 ALLOWED_SUFFIXES = {".pdf"}
@@ -100,6 +101,38 @@ def get_document(db: Session, document_id: int) -> Document:
 def list_documents(db: Session, limit: int = 50) -> list[Document]:
     stmt = select(Document).order_by(Document.id.desc()).limit(limit)
     return list(db.scalars(stmt))
+
+
+def delete_document(db: Session, document_id: int) -> dict:
+    """删除文档及其事件、上传文件与解析产物。
+
+    顺序：先删事件（外键约束），再删记录，最后清文件。
+    文件清理是 best-effort：删不掉（比如正被占用）只跳过，不能因此回滚数据库删除，
+    否则会留下“记录没了、文件还在”的更难处理的状态。
+    """
+    doc = get_document(db, document_id)
+    stored_path = PROJECT_ROOT / doc.stored_path
+
+    db.execute(delete(Event).where(Event.document_id == doc.id))
+    db.delete(doc)
+    db.commit()
+
+    removed: list[str] = []
+    for target in (stored_path.parent, settings.parse_out_dir / str(document_id)):
+        try:
+            resolved = target.resolve()
+            # 只允许删 uploads/ 与 parse-out/ 内部目录，避免路径异常时误删别处
+            inside = (
+                settings.upload_dir.resolve() in resolved.parents
+                or settings.parse_out_dir.resolve() in resolved.parents
+            )
+            if inside and resolved.is_dir():
+                shutil.rmtree(resolved)
+                removed.append(str(resolved))
+        except OSError:
+            continue
+
+    return {"document_id": document_id, "removed_dirs": removed}
 
 
 def to_dict(doc: Document) -> dict:
