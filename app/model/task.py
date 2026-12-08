@@ -8,7 +8,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -34,12 +34,25 @@ class AnalysisTask(Base):
     document_ids: Mapped[Optional[str]] = mapped_column(
         String(255), nullable=True, comment="限定文档范围，逗号分隔；空表示全部"
     )
-    event_count: Mapped[int] = mapped_column(Integer, default=0, comment="命中事件数")
+    event_count: Mapped[int] = mapped_column(Integer, default=0, comment="命中事件数（level=2）")
     event_titles: Mapped[Optional[str]] = mapped_column(
         Text, nullable=True, comment="命中事件标题，用「、」拼接，供列表区展示"
     )
     matched_event_ids: Mapped[Optional[str]] = mapped_column(
         Text, nullable=True, comment="命中事件 id，JSON 数组字符串"
+    )
+    # 分级结果：事件快照 + 是否可回答。快照存标题/摘要/日期，避免重抽后 id 失效导致详情空白
+    answer_events: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, comment="命中事件快照 JSON（含 level）"
+    )
+    answerable: Mapped[Optional[bool]] = mapped_column(
+        Boolean, nullable=True, comment="命中事件是否足以回答问题"
+    )
+    missing: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, comment="不可回答时缺什么信息"
+    )
+    llm_reason: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, comment="模型给出的筛选依据"
     )
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

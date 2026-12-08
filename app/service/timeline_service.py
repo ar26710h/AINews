@@ -17,13 +17,27 @@ from app.model import Document, Event
 
 IMPORTANCE_LABEL = {1: "常规", 2: "局部", 3: "区域/行业", 4: "全国重要", 5: "重大"}
 
-# 同一天的两条事件，标题相似度到这个程度就视为同一件事。
-# 阈值按本语料实测校准：
-#   同一事件的不同说法 —— 0.222（“欧委会披露终裁草案” vs “欧盟终裁披露税率下调”）、
-#                          0.240（“临时关税7月4日起实施” vs “不予追溯征收”）；
-#   同一天但确实不同 —— 0.125（“终裁决定” vs “商务部就终裁起诉 WTO”）。
-# 取 0.22：能合并前两者，不会误并后者。语料变化大时可在 .env 之外直接调这个常量。
-MERGE_SIMILARITY = 0.22
+# 同一天的事件是否算“同一件事”，用三个信号里任意一个：
+#   1) 标题几乎一致（≥ MERGE_TITLE_SIM）；
+#   2) 摘要几乎一致（≥ MERGE_SUMMARY_SIM）——同一事件换个标题写，摘要通常很像；
+#   3) 摘要里的**实质数字**重合（≥2 个相同，或有小数点/百分数相同）——同一份税率表被抽了两次。
+#
+# 保护：两边都有实质数字、却一个都不相同 → 视为两件事，除非标题高度相似。
+#   没有这条，248/258（“临时关税7月4日起实施” vs “不予追溯征收”，相似度 0.231）
+#   会被误并；251/267（“终裁草案” vs “终裁税率披露”，标题 0.125 但税率全同）会被漏并。
+MERGE_TITLE_SIM = 0.5
+MERGE_SUMMARY_SIM = 0.45
+
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _substantive_numbers(text: str, day: str) -> set[str]:
+    """取文本里的数字，去掉年份和当天的月/日（同一天的事件必然共享这些）。"""
+    numbers = set(_NUMBER_RE.findall(text or ""))
+    month = str(int(day[5:7]))
+    dom = str(int(day[8:10]))
+    drop = {day[:4], day[:4][2:], day[5:7], month, day[8:10], dom}
+    return {n for n in numbers if n not in drop}
 
 
 def _norm(text: str) -> str:
@@ -54,10 +68,35 @@ def _merge_duplicates(rows: list[dict]) -> list[dict]:
             continue
 
         same_day = by_day.setdefault(day, [])
+        row_numbers = _substantive_numbers(f"{row['title']} {row.get('summary') or ''}", day)
+        row_title = _norm(row["title"])
+        row_summary = _norm(row.get("summary") or "")
+
         target = None
         for cand in same_day:
-            similarity = difflib.SequenceMatcher(None, _norm(row["title"]), _norm(cand["title"])).ratio()
-            if similarity >= MERGE_SIMILARITY:
+            title_sim = difflib.SequenceMatcher(None, row_title, _norm(cand["title"])).ratio()
+            summary_sim = difflib.SequenceMatcher(
+                None, row_summary, _norm(cand.get("summary") or "")
+            ).ratio()
+            shared = row_numbers & _substantive_numbers(
+                f"{cand['title']} {cand.get('summary') or ''}", day
+            )
+
+            same_fact = (
+                title_sim >= MERGE_TITLE_SIM
+                or summary_sim >= MERGE_SUMMARY_SIM
+                or len(shared) >= 2
+                or any("." in n for n in shared)
+            )
+            # 数字冲突保护：两边都有实质数字却毫无重合，视为不同事实
+            if same_fact and row_numbers and cand["title"] and shared == set():
+                cand_numbers = _substantive_numbers(
+                    f"{cand['title']} {cand.get('summary') or ''}", day
+                )
+                if cand_numbers and title_sim < 0.7:
+                    same_fact = False
+
+            if same_fact:
                 target = cand
                 break
 
@@ -133,6 +172,8 @@ def list_timeline(
                 "event_status": event.event_status or "已发生",
                 "confidence": round(event.confidence or 0.0, 3),
                 "evidence": event.evidence,
+                # 统一初始化来源：无日期事件不会走合并分支，这里不填就会出现"无来源"
+                "sources": [{"document_id": event.document_id, "filename": filename}],
             }
         )
     return _merge_duplicates(rows)

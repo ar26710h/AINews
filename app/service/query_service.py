@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.model import AnalysisTask, TaskStatus
-from app.pipeline.query import select_events
+from app.pipeline.query import grade_events
 from app.service import timeline_service
 
 logger = logging.getLogger(__name__)
@@ -71,17 +71,45 @@ def run_task(db: Session, task_id: int) -> dict:
 
     try:
         rows = timeline_service.list_timeline(db, document_ids=_scope_ids(task), include_planned=False)
-        matched_ids = select_events(task.query_text, rows)
-        matched = [row for row in rows if row["id"] in matched_ids]
+        graded = grade_events(task.query_text, rows)
+        levels = graded["levels"]
 
-        task.event_count = len(matched)
-        task.event_titles = "、".join(row["title"] for row in matched)[:2000] or None
-        task.matched_event_ids = json.dumps([row["id"] for row in matched])
+        # level=2 直接回答；level=1 作为"相关背景"一起存快照，前端折叠展示
+        scores = graded.get("scores") or {}
+        snapshot = []
+        for row in rows:
+            level = levels.get(row["id"], 0)
+            if level == 0:
+                continue
+            snapshot.append({
+                "id": row["id"],
+                "event_time": row["event_time"],
+                "title": row["title"],
+                "summary": row.get("summary"),
+                "category": row.get("category"),
+                "importance": row.get("importance"),
+                "level": level,
+                "score": scores.get(row["id"], 0),
+                "sources": row.get("sources") or [],
+            })
+
+        # 先按 level 降序，再按相关度降序，同分按日期（无分数时日期兜底）
+        snapshot.sort(key=lambda x: (-x["level"], -x["score"], x["event_time"] or "9999"))
+        direct = [item for item in snapshot if item["level"] == 2]
+
+        task.event_count = len(direct)
+        task.event_titles = "、".join(item["title"] for item in direct)[:2000] or None
+        task.matched_event_ids = json.dumps([item["id"] for item in direct])
+        task.answer_events = json.dumps(snapshot, ensure_ascii=False)
+        task.answerable = bool(graded["answerable"])
+        task.missing = graded["missing"] or None
+        task.llm_reason = graded["reason"] or None
         task.status = TaskStatus.SUCCEEDED
         task.finished_at = datetime.now()
         db.commit()
-        logger.info("查询完成 task=%s 命中 %d 条", task_id, len(matched))
-        return {"ok": True, "task_id": task_id, "events": len(matched)}
+        logger.info("查询完成 task=%s 直接命中 %d 条，背景 %d 条，answerable=%s",
+                    task_id, len(direct), len(snapshot) - len(direct), task.answerable)
+        return {"ok": True, "task_id": task_id, "events": len(direct)}
 
     except Exception as exc:  # noqa: BLE001  任何失败都要落库
         logger.exception("查询失败 task=%s", task_id)
@@ -96,7 +124,13 @@ def run_task(db: Session, task_id: int) -> dict:
 
 
 def task_events(db: Session, task: AnalysisTask) -> list[dict]:
-    """任务命中的事件（按当前数据重新计算，保证与时间线口径一致）。"""
+    """任务命中的事件：优先读快照（重抽后 id 变了也不会空白），老任务回退到实时查询。"""
+    if task.answer_events:
+        try:
+            return json.loads(task.answer_events)
+        except json.JSONDecodeError:
+            pass
+
     if not task.matched_event_ids:
         return []
     try:
@@ -104,10 +138,16 @@ def task_events(db: Session, task: AnalysisTask) -> list[dict]:
     except json.JSONDecodeError:
         return []
     rows = timeline_service.list_timeline(db, document_ids=_scope_ids(task), include_planned=False)
-    return [row for row in rows if row["id"] in ids]
+    return [dict(row, level=2) for row in rows if row["id"] in ids]
 
 
 def to_dict(task: AnalysisTask) -> dict:
+    background = 0
+    if task.answer_events:
+        try:
+            background = sum(1 for item in json.loads(task.answer_events) if item.get("level") == 1)
+        except json.JSONDecodeError:
+            background = 0
     return {
         "id": task.id,
         "query_text": task.query_text,
@@ -115,6 +155,10 @@ def to_dict(task: AnalysisTask) -> dict:
         "document_ids": task.document_ids,
         "event_count": task.event_count,
         "event_titles": task.event_titles,
+        "background_count": background,
+        "answerable": task.answerable,
+        "missing": task.missing,
+        "llm_reason": task.llm_reason,
         "error_message": task.error_message,
         "created_at": task.created_at.isoformat() if task.created_at else None,
         "finished_at": task.finished_at.isoformat() if task.finished_at else None,
