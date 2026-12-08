@@ -1,0 +1,101 @@
+[
+  {
+    "code": "M1",
+    "query": "欧盟对中国电动汽车加征了多少关税？",
+    "l2": 5,
+    "l1": 12,
+    "hit": 5,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M2",
+    "query": "中欧最后是怎么解决争端的？",
+    "l2": 2,
+    "l1": 15,
+    "hit": 3,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M3",
+    "query": "上汽被收了多少",
+    "l2": 4,
+    "l1": 11,
+    "hit": 4,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M4",
+    "query": "欧盟是哪天正式立案的？",
+    "l2": 1,
+    "l1": 12,
+    "hit": 1,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M5",
+    "query": "布鲁塞尔对北京的新能源汽车采取了什么贸易措施？",
+    "l2": 4,
+    "l1": 12,
+    "hit": 4,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M6",
+    "query": "比亚迪的税率是多少？",
+    "l2": 4,
+    "l1": 0,
+    "hit": 4,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M7",
+    "query": "终裁税率是多少？",
+    "l2": 1,
+    "l1": 8,
+    "hit": 3,
+    "pass": true,
+    "answerable": true,
+    "expect_answerable": true,
+    "missing": ""
+  },
+  {
+    "code": "M8",
+    "query": "哪些国家投了反对票？",
+    "l2": 0,
+    "l1": 1,
+    "hit": 1,
+    "pass": true,
+    "answerable": false,
+    "expect_answerable": false,
+    "missing": "缺投反对票的国家名单"
+  },
+  {
+    "code": "M9",
+    "query": "日本对韩国半导体出口管制",
+    "l2": 0,
+    "l1": 0,
+    "hit": 0,
+    "pass": true,
+    "answerable": false,
+    "expect_answerable": false,
+    "missing": "缺日本对韩国半导体出口管制的相关事件（如管制措施发布时间、具体管制物项、受影响企业、韩方反应等）"
+  }
+]
