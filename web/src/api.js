@@ -42,3 +42,11 @@ export const createQuery = (query, documentIds) =>
 export const listTasks = () => unwrap(http.get('/tasks'))
 
 export const getTask = (id) => unwrap(http.get(`/tasks/${id}`))
+
+// F5：时间线摘要
+export const createSummary = (documentIds) =>
+  unwrap(http.post('/summaries', {
+    document_ids: documentIds && documentIds.length ? documentIds : null,
+  }))
+
+export const summaryMdUrl = (id) => `/api/summaries/${id}/md`

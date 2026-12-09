@@ -1,7 +1,8 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
-import { getTimeline, listDocuments, reportUrl } from '../api'
+import { createSummary, getTimeline, listDocuments, reportUrl, summaryMdUrl } from '../api'
 
 const loading = ref(false)
 const events = ref([])
@@ -14,6 +15,11 @@ const selectedDocs = ref([])
 const chartRef = ref(null)
 let chart = null
 let observer = null
+
+// F5 摘要
+const summaryVisible = ref(false)
+const summaryLoading = ref(false)
+const summary = ref(null)
 
 // 类别 → 颜色，和表格里的标签保持一致的观感
 const CATEGORY_COLOR = {
@@ -171,6 +177,54 @@ function exportReport() {
   window.open(reportUrl({ include_planned: showPlanned.value, ...docParams() }), '_blank')
 }
 
+// 生成摘要：范围跟着当前文档筛选走，避免三套语料混在一起
+async function generateSummary() {
+  // 没选范围时先提醒：库里有多套语料，直接全库会把不同事件写进同一段摘要
+  if (!selectedDocs.value.length) {
+    try {
+      await ElMessageBox.confirm(
+        `当前没有选择文档范围，将使用全部 ${docOptions.value.length} 篇文档生成摘要。` +
+          '若库里有多套语料，不同主题的事件会被写进同一段摘要。',
+        '确认文档范围',
+        { confirmButtonText: '全选并生成', cancelButtonText: '去选择', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+    selectedDocs.value = docOptions.value.map((doc) => doc.id)
+  }
+
+  summaryLoading.value = true
+  try {
+    summary.value = await createSummary(selectedDocs.value)
+    summaryVisible.value = true
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.error?.message || '摘要生成失败')
+  } finally {
+    summaryLoading.value = false
+  }
+}
+
+// 一键全选：跨语料时最常用，省得逐个勾
+function selectAllDocs() {
+  selectedDocs.value = docOptions.value.map((doc) => doc.id)
+  load()
+}
+
+// 极简 Markdown 渲染：只处理 “## 小标题” 与空行分段，够用且不引入依赖
+function summaryBlocks() {
+  const text = summary.value?.content || ''
+  return text
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) =>
+      block.startsWith('## ')
+        ? { heading: block.slice(3).trim() }
+        : { text: block },
+    )
+}
+
 onMounted(() => {
   loadDocs()
   load()
@@ -207,10 +261,12 @@ onUnmounted(() => {
             :value="doc.id"
           />
         </el-select>
-        <el-checkbox v-model="showPlanned" size="small" style="margin-right: 12px" @change="togglePlanned">
+        <el-button size="small" @click="selectAllDocs">全选</el-button>
+        <el-checkbox v-model="showPlanned" size="small" style="margin: 0 12px 0 8px" @change="togglePlanned">
           显示计划/背景
         </el-checkbox>
         <el-button size="small" @click="load">刷新</el-button>
+        <el-button size="small" :loading="summaryLoading" @click="generateSummary">生成摘要</el-button>
         <el-button size="small" type="primary" @click="exportReport">导出 Markdown 报告</el-button>
       </div>
     </div>
@@ -249,6 +305,24 @@ onUnmounted(() => {
       横轴是事件发生时间，纵轴是重要度（1 常规 → 5 重大），圆点大小表示置信度，颜色表示类别。
     </p>
   </div>
+
+  <el-dialog v-model="summaryVisible" :title="summary?.title || '时间线摘要'" width="70%">
+    <p class="muted" style="margin-top: 0">
+      由 {{ summary?.event_count }} 个已发生事件生成，仅使用事件里记录的事实。
+    </p>
+    <div class="summary-body">
+      <template v-for="(block, index) in summaryBlocks()" :key="index">
+        <h4 v-if="block.heading">{{ block.heading }}</h4>
+        <p v-else>{{ block.text }}</p>
+      </template>
+    </div>
+    <template #footer>
+      <el-button v-if="summary" tag="a" :href="summaryMdUrl(summary.id)" target="_blank">
+        下载 Markdown
+      </el-button>
+      <el-button type="primary" @click="summaryVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
