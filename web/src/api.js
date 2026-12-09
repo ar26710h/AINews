@@ -50,3 +50,14 @@ export const createSummary = (documentIds) =>
   }))
 
 export const summaryMdUrl = (id) => `/api/summaries/${id}/md`
+
+// F6：分析报告（生成 / 打开 / 保存 / 下载）
+export const createReport = (params) => unwrap(http.post('/reports', params))
+
+export const listReports = () => unwrap(http.get('/reports'))
+
+export const getReport = (id) => unwrap(http.get(`/reports/${id}`))
+
+export const updateReport = (id, payload) => unwrap(http.put(`/reports/${id}`, payload))
+
+export const reportMdUrl = (id) => `/api/reports/${id}/md`

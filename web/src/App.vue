@@ -11,6 +11,7 @@ import {
 } from './api'
 import TimelinePanel from './components/TimelinePanel.vue'
 import QueryPanel from './components/QueryPanel.vue'
+import ReportPanel from './components/ReportPanel.vue'
 
 const activeTab = ref('docs')
 const docs = ref([])
@@ -210,6 +211,10 @@ onUnmounted(() => {
 
     <el-tab-pane label="时间线" name="timeline">
       <TimelinePanel />
+    </el-tab-pane>
+
+    <el-tab-pane label="报告" name="report">
+      <ReportPanel />
     </el-tab-pane>
   </el-tabs>
 
